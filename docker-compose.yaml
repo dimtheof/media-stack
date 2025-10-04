@@ -1,0 +1,206 @@
+networks:
+  media-net:
+
+services:
+  sonarr:
+    image: lscr.io/linuxserver/sonarr:latest
+    container_name: sonarr
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - ${HOST_DOCKER}/sonarr:/config
+      - ${HOST_MEDIA}/tv:/tv
+      - ${HOST_MEDIA}/downloads:/downloads
+    ports:
+      - 8989:8989
+    networks: 
+      - media-net
+    restart: unless-stopped
+
+  radarr:
+    image: lscr.io/linuxserver/radarr:latest
+    container_name: radarr
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - ${HOST_DOCKER}/radarr:/config
+      - ${HOST_MEDIA}/movies:/movies
+      - ${HOST_MEDIA}/downloads:/downloads
+    ports:
+      - 7878:7878
+    networks: 
+      - media-net
+    restart: unless-stopped
+
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:latest
+    container_name: prowlarr
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - ${HOST_DOCKER}/prowlarr:/config   
+      - ${HOST_MEDIA}/downloads:/downloads
+    ports:
+      - 9696:9696
+    networks: 
+      - media-net
+    restart: unless-stopped
+
+  transmission:
+    image: lscr.io/linuxserver/transmission
+    container_name: transmission
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - USER=${USERN}
+      - PASS=${PASSW}
+    volumes:
+      - ${HOST_DOCKER}/transmission:/config
+      - ${HOST_MEDIA}/downloads/incomplete:/downloads/incomplete
+      - ${HOST_MEDIA}/downloads/complete:/downloads/complete
+    ports:
+      - 9091:9091
+      - 51413:51413
+      - 51413:51413/udp
+    networks: 
+      - media-net
+    restart: unless-stopped
+
+  jellyfin:
+    image: jellyfin/jellyfin:latest
+    container_name: jellyfin
+    runtime: nvidia
+    environment:
+      - TZ=${TZ}
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
+    volumes:
+      - ${HOST_DOCKER}/jellyfin:/config
+      - ${HOST_MEDIA}:/media:ro
+    network_mode: host
+    restart: unless-stopped
+
+  bazarr:
+    image: lscr.io/linuxserver/bazarr
+    container_name: bazarr
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - ${HOST_DOCKER}/bazarr:/config
+      - ${HOST_MEDIA}/tv:/tv
+      - ${HOST_MEDIA}/movies:/movies
+    ports:
+      - 6767:6767
+    tmpfs:
+      - /transcode:size=8g,exec
+    networks: 
+      - media-net
+    restart: unless-stopped
+
+  jellyseerr:
+    image: fallenbagel/jellyseerr:latest
+    container_name: jellyseerr
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+    volumes:
+      - ${HOST_DOCKER}/jellyseerr:/app/config
+    ports:
+      - 5055:5055
+    networks: 
+      - media-net
+    restart: unless-stopped
+
+  watchtower:
+    image: containrrr/watchtower
+    container_name: watchtower
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ}
+      - WATCHTOWER_SCHEDULE=0 0 4 * * *
+      - WATCHTOWER_NOTIFICATIONS=email
+      - WATCHTOWER_NOTIFICATION_EMAIL_FROM=dimosthenis.the@gmail.com
+      - WATCHTOWER_NOTIFICATION_EMAIL_TO=dimosthenis.the@gmail.com
+      - WATCHTOWER_NOTIFICATION_EMAIL_SERVER=smtp.office365.com
+      - WATCHTOWER_NOTIFICATION_EMAIL_PORT=587
+      - WATCHTOWER_NOTIFICATION_EMAIL_USER=dimosthenis.the@gmail.com
+      - WATCHTOWER_NOTIFICATIONS_LEVEL=info
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: cloudflared
+    command: ["tunnel","run","--protocol","http2","--token","${TUNNEL_TOKEN}"]
+    networks:
+      - media-net
+    restart: unless-stopped
+
+  tdarr-server:
+    image: ghcr.io/haveagitgat/tdarr:latest
+    container_name: tdarr-server
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - serverIP=0.0.0.0
+      - serverPort=8266
+      - webUIPort=8265
+    volumes:
+      - ${HOST_DOCKER}/tdarr/server:/app/server
+      - ${HOST_DOCKER}/tdarr/config:/app/configs
+      - ${HOST_DOCKER}/tdarr/logs:/app/logs
+      - ${HOST_MEDIA}:/media
+      - ${HOST_TRANSCODE}:/temp
+    ports:
+      - "8265:8265"   # Web UI
+    networks:
+      - media-net
+    restart: unless-stopped
+
+  tdarr-node:
+    image: ghcr.io/haveagitgat/tdarr_node:latest
+    container_name: tdarr-node
+    depends_on: [tdarr-server]
+    runtime: nvidia
+    environment:
+      - PUID=${PUID}
+      - PGID=${PGID}
+      - TZ=${TZ}
+      - serverIP=tdarr-server
+      - serverPort=8266
+      - nodeName=Node-1
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
+    volumes:
+      - ${HOST_DOCKER}/tdarr/node:/app/configs
+      - ${HOST_MEDIA}:/media
+      - ${HOST_TRANSCODE}:/temp
+    networks:
+      - media-net
+    restart: unless-stopped
+
+  subsyncarr:
+    image: mrorbitman/subsyncarr:latest
+    container_name: subsyncarr
+    environment:
+      - TZ=${TZ}
+      - CRON_SCHEDULE=3 30 * * *
+      - SCAN_PATHS=/movies,/tv
+      - EXCLUDE_PATHS=/movies/downloads,/tv/downloads
+      - MAX_CONCURRENT_SYNC_TASKS=2
+      - INCLUDE_ENGINES=ffsubsync,autosubsync
+    volumes:
+      - ${HOST_MEDIA}/movies:/movies
+      - ${HOST_MEDIA}/tv:/tv
+    restart: unless-stopped
